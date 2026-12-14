@@ -138,6 +138,20 @@ function enviarFila() {
   return enviando;
 }
 
+// Guarda a entrada no aparelho primeiro e só depois tenta enviar.
+async function mandarEntrada(caminho, data, titulo, corpo) {
+  if (enviando) await enviando;
+  const item = { id: Date.now() + '-' + Math.random().toString(36).slice(2), caminho, data, titulo, corpo };
+  guarda.gravar('fila', guarda.ler('fila', []).concat(item));
+  aviso('Enviando…');
+  const erro = await enviarFila();
+  const ficou = guarda.ler('fila', []).some(f => f.id === item.id);
+  if (ficou) aviso((erro ? erro.message + ' ' : '') + 'Guardado no celular; envio depois.', 'erro');
+  else aviso('Texto adicionado em ' + nomeDe(caminho) + '.', 'ok');
+  location.hash = ficou ? '' : '#n/' + encodeURIComponent(caminho);
+  if (!ficou) rotear();
+}
+
 // ---------- telas ----------
 function cabecalho(titulo, temVoltar = true) {
   $('#titulo').textContent = titulo;
@@ -251,11 +265,35 @@ function telaNova() {
   pasta.value = '00 Inbox';
   const nome = el('input', { placeholder: 'Nome da nota' });
   const corpo = el('textarea', { rows: 12, placeholder: 'Texto' });
+  const nomeLimpo = () => nome.value.replace(/[\\/:*?"<>|#^[\]]/g, '').trim();
+  const igual = t => t.normalize('NFC').toLocaleLowerCase('pt-BR');
+  // Nota de mesmo nome na pasta; com a pasta padrão, vale a única com esse nome no vault.
+  function existente() {
+    const limpo = nomeLimpo();
+    if (!limpo) return null;
+    const naPasta = notas.find(n => igual(n) === igual(pasta.value + '/' + limpo + '.md'));
+    if (naPasta || pasta.value !== '00 Inbox') return naPasta || null;
+    const mesmas = notas.filter(n => igual(nomeDe(n)) === igual(limpo));
+    return mesmas.length === 1 ? mesmas[0] : null;
+  }
+  const dica = el('p', { className: 'alerta', hidden: true });
+  function atualizar() {
+    const ja = existente();
+    dica.hidden = !ja;
+    dica.textContent = ja ? 'Essa nota já existe em ' + pastaDe(ja) + '. O texto entra no fim do dia de hoje dentro dela; nada é apagado.' : '';
+    criar.textContent = ja ? 'Adicionar em ' + nomeDe(ja) : 'Criar';
+  }
   const criar = el('button', {
     className: 'principal',
     onclick: async () => {
-      const limpo = nome.value.replace(/[\\/:*?"<>|#^[\]]/g, '').trim();
+      const limpo = nomeLimpo();
       if (!limpo) return aviso('Dê um nome para a nota.', 'erro');
+      const ja = existente();
+      if (ja) {
+        if (!corpo.value.trim()) return aviso('Escreva o texto antes de adicionar.', 'erro');
+        criar.disabled = true;
+        return mandarEntrada(ja, hoje(), '', corpo.value);
+      }
       const caminho = pasta.value + '/' + limpo + '.md';
       criar.disabled = true;
       try {
@@ -264,12 +302,19 @@ function telaNova() {
         aviso('Nota criada.', 'ok');
         location.hash = '#n/' + encodeURIComponent(caminho);
       } catch (e) {
-        aviso(mudouNoGitHub(e) ? 'Já existe uma nota com esse nome nessa pasta.' : e.message + ' Copie o texto antes de sair.', 'erro');
+        if (mudouNoGitHub(e)) {
+          // A lista guardada estava velha: a nota existe. O botão passa a adicionar nela.
+          notas.push(caminho);
+          atualizar();
+          aviso('Essa nota já existe. Toque de novo para adicionar o texto nela.', 'erro');
+        } else aviso(e.message + ' Copie o texto antes de sair.', 'erro');
         criar.disabled = false;
       }
     }
   }, 'Criar');
-  tela.replaceChildren(el('label', {}, 'Pasta', pasta), el('label', {}, 'Nome', nome), corpo, criar);
+  nome.addEventListener('input', atualizar);
+  pasta.addEventListener('change', atualizar);
+  tela.replaceChildren(el('label', {}, 'Pasta', pasta), el('label', {}, 'Nome', nome), dica, corpo, criar);
 }
 
 function rascunho(caminho, valor) {
@@ -353,17 +398,9 @@ function telaEntrada(caminho) {
     onclick: async () => {
       if (!corpo.value.trim()) return aviso('Escreva o texto antes de salvar.', 'erro');
       enviar.disabled = true;
-      if (enviando) await enviando;
-      const item = { id: Date.now() + '-' + Math.random().toString(36).slice(2), caminho, data: data.value || hoje(), titulo: titulo.value, corpo: corpo.value };
-      guarda.gravar('fila', guarda.ler('fila', []).concat(item));
+      const envio = mandarEntrada(caminho, data.value || hoje(), titulo.value, corpo.value);
       localStorage.removeItem('caderno.' + chave);
-      aviso('Enviando…');
-      const erro = await enviarFila();
-      const ficou = guarda.ler('fila', []).some(f => f.id === item.id);
-      if (ficou) aviso((erro ? erro.message + ' ' : '') + 'Guardado no celular; envio depois.', 'erro');
-      else aviso('Entrada enviada.', 'ok');
-      location.hash = ficou ? '' : '#n/' + encodeURIComponent(caminho);
-      if (!ficou) rotear();
+      await envio;
     }
   }, 'Salvar entrada');
 
