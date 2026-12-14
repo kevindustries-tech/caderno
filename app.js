@@ -97,7 +97,29 @@ async function listar() {
     .map(i => i.path)
     .sort((a, b) => a.localeCompare(b, 'pt-BR'));
   guarda.gravar('notas', notas);
+  seguirMudancas(notas);
   return notas;
+}
+
+// Quando uma nota muda de pasta no PC, favoritas, cópias e textos pendentes vão atrás.
+function seguirMudancas(notas) {
+  if (!notas.length) return;
+  const novo = c => Texto.novoCaminho(c, notas);
+  const trocarChaves = chave => {
+    const antes = guarda.ler(chave, {});
+    guarda.gravar(chave, Object.fromEntries(Object.entries(antes).map(([c, v]) => [antes[novo(c)] === undefined ? novo(c) : c, v])));
+  };
+  guarda.gravar('favoritas', [...new Set(guarda.ler('favoritas', []).map(novo))]);
+  trocarChaves('copias');
+  trocarChaves('rascunhos');
+  guarda.gravar('fila', guarda.ler('fila', []).map(f => ({ ...f, caminho: novo(f.caminho) })));
+  Object.keys(localStorage).filter(k => k.startsWith('caderno.entrada.')).forEach(k => {
+    const antigo = k.slice('caderno.entrada.'.length), atual = novo(antigo);
+    if (atual !== antigo && !localStorage.getItem('caderno.entrada.' + atual)) {
+      localStorage.setItem('caderno.entrada.' + atual, localStorage.getItem(k));
+      localStorage.removeItem(k);
+    }
+  });
 }
 
 // Cópia local só das favoritas, para ler sem internet.
@@ -116,7 +138,15 @@ function enviarFila() {
     for (const item of guarda.ler('fila', [])) {
       try {
         for (let tentativa = 1; ; tentativa++) {
-          const atual = await baixar(item.caminho);
+          let atual;
+          try { atual = await baixar(item.caminho); }
+          catch (e) {
+            if (e.status !== 404 || tentativa > 1) throw e;
+            const onde = Texto.novoCaminho(item.caminho, await listar()); // a nota mudou de pasta?
+            if (onde === item.caminho) throw e;
+            item.caminho = onde;
+            continue;
+          }
           const r = Texto.anexarEntrada(atual.texto, item.data, item.titulo, item.corpo);
           if (r.jaEstava) break;
           try {
@@ -332,6 +362,15 @@ async function telaNota(caminho) {
     atual = await baixar(caminho);
     lembrar(caminho, atual);
   } catch (e) {
+    if (e.status === 404) {
+      const notas = await listar().catch(() => null);
+      const onde = notas && Texto.novoCaminho(caminho, notas);
+      if (onde && onde !== caminho) {
+        if (location.hash === meu) location.replace('#n/' + encodeURIComponent(onde));
+        return;
+      }
+      if (notas && !notas.includes(caminho)) e = new Falha(404, 'Essa nota foi apagada ou renomeada no computador.');
+    }
     atual = guarda.ler('copias', {})[caminho] || null;
     semRede = true;
     aviso(e.message + (atual ? ' Mostrando a cópia guardada.' : ''), 'erro');

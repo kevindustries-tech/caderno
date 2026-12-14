@@ -107,7 +107,15 @@
     return saida.join('');
   }
 
-  const api = { deBase64, paraBase64, mesmoFimDeLinha, anexarEntrada, escapar, paraHtml };
+  // Nota que mudou de pasta: devolve o caminho novo se houver exatamente uma com o mesmo nome.
+  function novoCaminho(caminho, notas) {
+    if (notas.includes(caminho)) return caminho;
+    const nome = c => c.split('/').pop().normalize('NFC').toLowerCase();
+    const mesmas = notas.filter(n => nome(n) === nome(caminho));
+    return mesmas.length === 1 ? mesmas[0] : caminho;
+  }
+
+  const api = { novoCaminho, deBase64, paraBase64, mesmoFimDeLinha, anexarEntrada, escapar, paraHtml };
   if (typeof module === 'object') module.exports = api;
   else raiz.Texto = api;
 })(this);
